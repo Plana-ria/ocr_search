@@ -1,0 +1,10 @@
+# Project wrapper + both OCR engines.
+#
+# Install with:
+#   python -m pip install -r requirements.txt
+
+-r ndlkotenocr-lite/requirements.txt
+-r ndlocr-lite/requirements.txt
+
+# Optional external command:
+# - rg: faster text search

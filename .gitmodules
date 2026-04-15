@@ -1,0 +1,6 @@
+[submodule "ndlkotenocr-lite"]
+	path = ndlkotenocr-lite
+	url = https://github.com/ndl-lab/ndlkotenocr-lite
+[submodule "ndlocr-lite"]
+	path = ndlocr-lite
+	url = https://github.com/ndl-lab/ndlocr-lite

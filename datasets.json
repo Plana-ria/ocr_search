@@ -1,0 +1,24 @@
+{
+  "datasets": {
+    "default": {
+      "root": "./data/default",
+      "source_root": "sources",
+      "image_root": "images",
+      "ocr_root": "ocr",
+      "results_root": "./outputs/search_results",
+      "ocr_engine": "ndlkotenocr-lite",
+      "ndlkotenocr_root": "../../ndlkotenocr-lite",
+      "ndlocr_root": "../../ndlocr-lite"
+    },
+    "sample": {
+      "root": "./data/sample",
+      "source_root": "sources",
+      "image_root": "images",
+      "ocr_root": "ocr",
+      "results_root": "outputs/search_results",
+      "ocr_engine": "ndlkotenocr-lite",
+      "ndlkotenocr_root": "../../ndlkotenocr-lite",
+      "ndlocr_root": "../../ndlocr-lite"
+    }
+  }
+}
