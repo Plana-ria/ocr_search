@@ -226,14 +226,112 @@ HTML_PAGE = """<!doctype html>
     .empty { padding: 28px; color: var(--muted); text-align: center; }
     .modal { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; background: rgba(38, 28, 21, 0.62); z-index: 999; backdrop-filter: blur(4px); }
     .modal.open { display: flex; }
-    .modal-card { width: min(1180px, 100%); max-height: min(92vh, 1000px); overflow: auto; border-radius: 22px; background: #fffdfa; border: 1px solid rgba(222, 207, 192, 0.9); box-shadow: 0 24px 60px rgba(27, 20, 14, 0.28); }
+    .modal-card { width: min(1380px, 100%); max-height: min(94vh, 1100px); overflow: auto; border-radius: 22px; background: #fffdfa; border: 1px solid rgba(222, 207, 192, 0.9); box-shadow: 0 24px 60px rgba(27, 20, 14, 0.28); }
     .modal-head { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 16px; background: #f4e7db; border-bottom: 1px solid #eadbcd; }
     .close-button { width: 40px; height: 40px; border-radius: 999px; padding: 0; font-size: 22px; background: rgba(255, 248, 243, 0.95); color: var(--accent); border: 1px solid rgba(222, 207, 192, 0.9); }
-    .viewer-meta { padding: 14px 16px 6px; color: var(--muted); font-size: 14px; line-height: 1.6; }
-    .viewer-stage { padding: 10px 16px 18px; }
-    .image-shell { position: relative; width: 100%; border-radius: 16px; overflow: hidden; border: 1px solid #eadbcd; background: #f8f3ee; }
+    .viewer-info-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 14px 6px;
+    }
+    .viewer-meta { flex: 1 1 auto; min-width: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+    .viewer-stage { padding: 4px 14px 16px; }
+    .viewer-layout { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 14px; align-items: start; }
+    .viewer-panel { display: grid; grid-template-rows: 1fr auto; gap: 8px; }
+    .viewer-middle { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+    .viewer-top-controls {
+      display: grid;
+      grid-template-columns: 120px minmax(0, 1fr) 120px auto;
+      align-items: center;
+      gap: 10px;
+      flex: 0 0 auto;
+    }
+    .viewer-top-nav {
+      display: flex;
+      justify-content: center;
+      grid-column: 2;
+    }
+    .viewer-zoom-wrap { display: flex; justify-content: flex-end; grid-column: 4; }
+    .viewer-bottom-nav { display: flex; justify-content: center; }
+    .viewer-zoom {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 10px;
+      border: 1px solid rgba(234, 219, 205, 0.96);
+      border-radius: 999px;
+      background: rgba(255, 250, 245, 0.96);
+      box-shadow: 0 10px 24px rgba(70, 48, 32, 0.08);
+    }
+    .zoom-button {
+      width: 38px;
+      height: 38px;
+      min-width: 38px;
+      border-radius: 999px;
+      padding: 0;
+      font-size: 22px;
+      line-height: 1;
+    }
+    .zoom-slider {
+      width: min(240px, 38vw);
+      accent-color: var(--accent);
+    }
+    .zoom-value {
+      min-width: 54px;
+      text-align: right;
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 800;
+    }
+    .image-shell {
+      position: relative;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      width: 100%;
+      height: min(72vh, 820px);
+      border-radius: 16px;
+      overflow: auto;
+      border: 1px solid #eadbcd;
+      background: #f8f3ee;
+      min-height: 520px;
+      padding: 10px;
+    }
+    .image-zoom-layer { position: relative; width: 100%; flex: 0 0 auto; }
     .image-shell img { display: block; width: 100%; height: auto; }
     .image-shell svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    .nav-button {
+      min-width: 128px;
+      min-height: 52px;
+      border-radius: 999px;
+      border: 1px solid rgba(222, 207, 192, 0.95);
+      background: rgba(255, 250, 245, 0.94);
+      color: var(--accent);
+      font-weight: 800;
+      padding: 10px 14px;
+      box-shadow: 0 14px 30px rgba(70, 48, 32, 0.14);
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      line-height: 1;
+    }
+    .nav-button:hover { transform: translateY(-1px); }
+    .nav-button:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+    .nav-arrow { display: inline-block; font-size: 22px; line-height: 1; flex: 0 0 auto; }
+    .nav-label { display: inline-block; font-size: 13px; line-height: 1.2; letter-spacing: 0.02em; white-space: nowrap; }
+    .nav-up, .nav-down { flex-direction: column; gap: 4px; min-width: 124px; min-height: 64px; }
+    .nav-up .nav-arrow, .nav-down .nav-arrow { font-size: 21px; }
+    .nav-up .nav-label, .nav-down .nav-label { font-size: 12px; text-align: center; }
+    .nav-left, .nav-right { flex-direction: column; gap: 4px; min-width: 120px; min-height: 74px; }
+    .nav-left .nav-arrow, .nav-right .nav-arrow { font-size: 21px; }
+    .nav-left .nav-label, .nav-right .nav-label { text-align: center; }
+    .viewer-help { margin-top: 6px; font-size: 12px; color: var(--muted); text-align: center; }
+    #lineList { max-height: 72vh; overflow: auto; }
     .line-item { padding: 10px 12px; border-radius: 12px; background: rgba(248, 240, 231, 0.85); margin-top: 8px; line-height: 1.55; font-size: 14px; }
     .line-tags { color: var(--accent); font-size: 12px; font-weight: 700; margin-bottom: 4px; }
     .keyword-hit {
@@ -243,7 +341,23 @@ HTML_PAGE = """<!doctype html>
       color: #a51f1f;
       font-weight: 800;
     }
-    @media (max-width: 980px) { .controls, .process-controls, .process-target, .process-grid { grid-template-columns: 1fr; } .shell { width: min(100% - 16px, 1360px); } .hero, .panel { border-radius: 18px; } .modal { padding: 10px; } }
+    @media (max-width: 980px) {
+      .controls, .process-controls, .process-target, .process-grid, .viewer-layout { grid-template-columns: 1fr; }
+      .shell { width: min(100% - 16px, 1360px); }
+      .hero, .panel { border-radius: 18px; }
+      .modal { padding: 10px; }
+      .viewer-info-bar { flex-direction: column; align-items: stretch; }
+      .viewer-top-controls { grid-template-columns: 1fr; }
+      .viewer-top-nav, .viewer-zoom-wrap { grid-column: auto; justify-content: center; }
+      .viewer-middle { grid-template-columns: 1fr; }
+      .viewer-side-nav { display: flex; justify-content: center; }
+      .viewer-zoom { flex-wrap: wrap; border-radius: 18px; }
+      .zoom-slider { width: min(220px, 100%); }
+      .image-shell { height: min(60vh, 560px); min-height: 0; }
+      .nav-button { min-width: 120px; }
+      .nav-left, .nav-right { min-width: 120px; min-height: 70px; }
+      #lineList { max-height: none; }
+    }
   </style>
 </head>
 <body>
@@ -333,11 +447,55 @@ HTML_PAGE = """<!doctype html>
   </main>
   <div class="modal" id="viewerModal" aria-hidden="true">
     <div class="modal-card">
-      <div class="modal-head"><strong>Page Highlight</strong><button id="closeModal" class="close-button" type="button" aria-label="閉じる">×</button></div>
-      <div class="viewer-meta" id="viewerMeta">検索結果をクリックすると、ここにページ画像とハイライトが表示されます。</div>
+      <div class="modal-head"><strong>Page Viewer</strong><button id="closeModal" class="close-button" type="button" aria-label="閉じる">×</button></div>
+      <div class="viewer-info-bar">
+        <div class="viewer-meta" id="viewerMeta">検索結果をクリックすると、ここにページ画像とハイライトが表示されます。</div>
+        <div class="viewer-top-controls">
+          <div class="viewer-top-nav">
+            <button id="navPagePrev" class="nav-button nav-up" type="button" aria-label="前ページ">
+              <span class="nav-arrow" aria-hidden="true">↑</span><span class="nav-label">前ページ</span>
+            </button>
+          </div>
+          <div class="viewer-zoom-wrap">
+            <div class="viewer-zoom">
+              <button id="zoomOut" class="secondary zoom-button" type="button" aria-label="縮小">-</button>
+              <input id="zoomSlider" class="zoom-slider" type="range" min="5" max="300" step="5" value="100" aria-label="画像拡大率">
+              <button id="zoomIn" class="secondary zoom-button" type="button" aria-label="拡大">+</button>
+              <div id="zoomValue" class="zoom-value">100%</div>
+            </div>
+          </div>
+        </div>
+      </div>
       <div class="viewer-stage">
-        <div class="image-shell"><img id="pageImage" alt="" hidden><svg id="overlay" hidden></svg></div>
-        <div id="lineList"></div>
+        <div class="viewer-layout">
+          <div class="viewer-panel">
+            <div class="viewer-middle">
+              <div class="viewer-side-nav">
+                <button id="navResultPrev" class="nav-button nav-left" type="button" aria-label="前の検索結果">
+                  <span class="nav-arrow" aria-hidden="true">←</span><span class="nav-label">前の検索結果</span>
+                </button>
+              </div>
+              <div class="image-shell">
+                <div id="imageZoomLayer" class="image-zoom-layer">
+                  <img id="pageImage" alt="" hidden>
+                  <svg id="overlay" hidden></svg>
+                </div>
+              </div>
+              <div class="viewer-side-nav">
+                <button id="navResultNext" class="nav-button nav-right" type="button" aria-label="次の検索結果">
+                  <span class="nav-arrow" aria-hidden="true">→</span><span class="nav-label">次の検索結果</span>
+                </button>
+              </div>
+            </div>
+            <div class="viewer-bottom-nav">
+                <button id="navPageNext" class="nav-button nav-down" type="button" aria-label="次ページ">
+                  <span class="nav-label">次ページ</span><span class="nav-arrow" aria-hidden="true">↓</span>
+                </button>
+            </div>
+            <div class="viewer-help">↑↓で同じ資料の前後ページ、←→で検索結果の前後へ移動できます。</div>
+          </div>
+          <div id="lineList"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -351,6 +509,10 @@ HTML_PAGE = """<!doctype html>
       downloadJson: document.getElementById("downloadJson"), viewerModal: document.getElementById("viewerModal"),
       closeModal: document.getElementById("closeModal"), viewerMeta: document.getElementById("viewerMeta"),
       pageImage: document.getElementById("pageImage"), overlay: document.getElementById("overlay"), lineList: document.getElementById("lineList"),
+      imageShell: document.getElementById("imageZoomLayer"), zoomOut: document.getElementById("zoomOut"),
+      zoomIn: document.getElementById("zoomIn"), zoomSlider: document.getElementById("zoomSlider"), zoomValue: document.getElementById("zoomValue"),
+      navPagePrev: document.getElementById("navPagePrev"), navPageNext: document.getElementById("navPageNext"),
+      navResultPrev: document.getElementById("navResultPrev"), navResultNext: document.getElementById("navResultNext"),
       processButton: document.getElementById("processButton"), processStatus: document.getElementById("processStatus"),
       processDpi: document.getElementById("processDpi"), processFormat: document.getElementById("processFormat"), processDevice: document.getElementById("processDevice"),
       processOcrEngine: document.getElementById("processOcrEngine"), processTargetPath: document.getElementById("processTargetPath"),
@@ -364,9 +526,18 @@ HTML_PAGE = """<!doctype html>
       metricOcrFailed: document.getElementById("metricOcrFailed"),
     };
     let lastQuery = null; let currentRows = []; let selectedUploads = [];
+    let currentResultIndex = -1; let currentViewer = null;
+    let currentZoom = 100;
     function setStatus(text) { elements.status.textContent = text; }
     function escapeHtml(text) { return String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"); }
     function escapeRegExp(text) { return String(text).replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&"); }
+    function clampZoom(value) { return Math.min(300, Math.max(5, Number(value) || 100)); }
+    function applyZoom(value) {
+      currentZoom = clampZoom(value);
+      elements.imageShell.style.width = `${currentZoom}%`;
+      elements.zoomSlider.value = String(currentZoom);
+      elements.zoomValue.textContent = `${currentZoom}%`;
+    }
     function highlightKeywords(text, keywords, ignoreCase) {
       const source = String(text);
       const terms = [...new Set((keywords || []).filter(Boolean))].sort((a, b) => b.length - a.length);
@@ -396,12 +567,28 @@ HTML_PAGE = """<!doctype html>
     function clearViewer(message) {
       elements.viewerMeta.textContent = message; elements.pageImage.hidden = true; elements.overlay.hidden = true;
       elements.overlay.innerHTML = ""; elements.pageImage.removeAttribute("src"); elements.lineList.innerHTML = "";
+      currentViewer = null; updateViewerNav();
+    }
+    function updateActiveRow() {
+      for (const tr of elements.resultsBody.querySelectorAll("tr[data-index]")) tr.classList.toggle("active", Number(tr.dataset.index) === currentResultIndex);
+    }
+    function updateViewerNav() {
+      elements.navResultPrev.disabled = currentResultIndex <= 0;
+      elements.navResultNext.disabled = currentResultIndex < 0 || currentResultIndex >= currentRows.length - 1;
+      elements.navPagePrev.disabled = !currentViewer?.prev_page_ocr_rel;
+      elements.navPageNext.disabled = !currentViewer?.next_page_ocr_rel;
     }
     function renderRows(rows) {
       currentRows = rows;
-      if (!rows.length) { elements.resultsBody.innerHTML = '<tr><td class="empty" colspan="5">一致する結果は見つかりませんでした。</td></tr>'; return; }
+      currentResultIndex = -1;
+      if (!rows.length) {
+        elements.resultsBody.innerHTML = '<tr><td class="empty" colspan="5">一致する結果は見つかりませんでした。</td></tr>';
+        updateViewerNav();
+        return;
+      }
       elements.resultsBody.innerHTML = rows.map((row, index) => `<tr data-index="${index}"><td>${escapeHtml(row.id)}</td><td>${escapeHtml(row.source_path)}</td><td>${row.page ?? ""}</td><td>${escapeHtml(row.keywords.join(", "))}</td><td>${escapeHtml(row.excerpt || "")}</td></tr>`).join("");
       for (const tr of elements.resultsBody.querySelectorAll("tr[data-index]")) tr.addEventListener("click", () => openResult(Number(tr.dataset.index)));
+      updateActiveRow(); updateViewerNav();
     }
     function renderOverlay(data) {
       elements.viewerMeta.innerHTML = `<div><strong>${escapeHtml(data.source_path)}</strong></div><div>ページ: ${data.page ?? ""} / OCR: ${escapeHtml(data.ocr_rel)}</div><div>ヒット行数: ${data.boxes.length}</div>`;
@@ -409,17 +596,33 @@ HTML_PAGE = """<!doctype html>
       elements.overlay.setAttribute("viewBox", `0 0 ${data.image_width} ${data.image_height}`);
       elements.overlay.innerHTML = data.boxes.map((box) => `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" fill="rgba(234,96,96,0.28)" rx="8" ry="8"></rect>`).join("");
       elements.lineList.innerHTML = data.boxes.length ? data.boxes.map((box) => `<div class="line-item"><div class="line-tags">${escapeHtml(box.keywords.join(", "))}</div><div>${highlightKeywords(box.text, box.keywords, elements.ignoreCase.checked)}</div></div>`).join("") : '<div class="line-item">OCR行座標が見つからなかったため、画像上のマーカーは表示していません。</div>';
+      currentViewer = data; updateActiveRow(); updateViewerNav();
     }
-    async function openResult(index) {
-      const row = currentRows[index]; if (!row) return;
+    async function loadViewer(ocrRel, keywords) {
       clearViewer("ページ画像を読み込んでいます..."); setStatus("ページ画像を読み込んでいます...");
-      const params = new URLSearchParams(); params.set("ocr_rel", row.ocr_rel); params.set("keywords", row.keywords.join(",")); params.set("ignore_case", elements.ignoreCase.checked ? "1" : "0");
+      const params = new URLSearchParams(); params.set("ocr_rel", ocrRel); params.set("keywords", (keywords || []).join(",")); params.set("ignore_case", elements.ignoreCase.checked ? "1" : "0");
       params.set("ocr_engine", lastQuery?.get("ocr_engine") || elements.searchOcrEngine.value);
       try {
         const response = await fetch(`/api/page_detail?${params.toString()}`); const data = await response.json();
         if (!response.ok) throw new Error(data.error || "ページ情報の取得に失敗しました。");
         renderOverlay(data); elements.viewerModal.classList.add("open"); setStatus("ページ画像を表示しました。");
       } catch (error) { clearViewer(error.message || "ページ情報の取得に失敗しました。"); setStatus(error.message || "ページ情報の取得に失敗しました。"); }
+    }
+    async function openResult(index) {
+      const row = currentRows[index]; if (!row) return;
+      currentResultIndex = index; updateActiveRow(); updateViewerNav();
+      await loadViewer(row.ocr_rel, row.keywords);
+    }
+    async function openAdjacentPage(direction) {
+      const target = direction < 0 ? currentViewer?.prev_page_ocr_rel : currentViewer?.next_page_ocr_rel;
+      if (!target) return;
+      const row = currentRows[currentResultIndex];
+      await loadViewer(target, row?.keywords || []);
+    }
+    async function openAdjacentResult(direction) {
+      const nextIndex = currentResultIndex + direction;
+      if (nextIndex < 0 || nextIndex >= currentRows.length) return;
+      await openResult(nextIndex);
     }
     async function searchResults() {
       if (!elements.keywords.value.trim()) { setStatus("キーワードを入力してください。"); return; }
@@ -443,6 +646,22 @@ HTML_PAGE = """<!doctype html>
     elements.downloadCsv.addEventListener("click", () => downloadResults("csv")); elements.downloadTsv.addEventListener("click", () => downloadResults("tsv")); elements.downloadJson.addEventListener("click", () => downloadResults("json"));
     elements.closeModal.addEventListener("click", () => elements.viewerModal.classList.remove("open"));
     elements.viewerModal.addEventListener("click", (event) => { if (event.target === elements.viewerModal) elements.viewerModal.classList.remove("open"); });
+    elements.navPagePrev.addEventListener("click", () => openAdjacentPage(-1));
+    elements.navPageNext.addEventListener("click", () => openAdjacentPage(1));
+    elements.navResultPrev.addEventListener("click", () => openAdjacentResult(-1));
+    elements.navResultNext.addEventListener("click", () => openAdjacentResult(1));
+    elements.zoomOut.addEventListener("click", () => applyZoom(currentZoom - 5));
+    elements.zoomIn.addEventListener("click", () => applyZoom(currentZoom + 5));
+    elements.zoomSlider.addEventListener("input", () => applyZoom(elements.zoomSlider.value));
+    document.addEventListener("keydown", (event) => {
+      if (!elements.viewerModal.classList.contains("open")) return;
+      if (event.key === "ArrowUp") { event.preventDefault(); openAdjacentPage(-1); }
+      else if (event.key === "ArrowDown") { event.preventDefault(); openAdjacentPage(1); }
+      else if (event.key === "ArrowLeft") { event.preventDefault(); openAdjacentResult(-1); }
+      else if (event.key === "ArrowRight") { event.preventDefault(); openAdjacentResult(1); }
+      else if (event.key === "Escape") { elements.viewerModal.classList.remove("open"); }
+    });
+    applyZoom(currentZoom);
     elements.keywords.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); searchResults(); } });
     for (const button of document.querySelectorAll(".tab-button")) {
       button.addEventListener("click", () => {
@@ -702,6 +921,25 @@ def resolve_image_path(dataset: DatasetConfig, json_path: Path, payload: dict) -
     raise FileNotFoundError(f"Image file not found for {json_path}")
 
 
+def resolve_adjacent_page_ocr_rel(dataset: DatasetConfig, ocr_rel: str, step: int, ocr_engine: str | None = None) -> str | None:
+    effective_dataset = dataset.with_ocr_engine(ocr_engine)
+    txt_path = resolve_ocr_txt_path(effective_dataset, ocr_rel)
+    if search.parse_page_number(txt_path) is None:
+        return None
+    siblings = sorted(
+        txt_path.parent.glob("page-*.txt"),
+        key=lambda path: (search.parse_page_number(path) if search.parse_page_number(path) is not None else -1, path.name),
+    )
+    try:
+        current_index = siblings.index(txt_path)
+    except ValueError:
+        return None
+    target_index = current_index + step
+    if target_index < 0 or target_index >= len(siblings):
+        return None
+    return str(siblings[target_index].relative_to(effective_dataset.ocr_root))
+
+
 def extract_page_detail(dataset: DatasetConfig, ocr_rel: str, keywords: list[str], ignore_case: bool, ocr_engine: str | None = None) -> dict[str, object]:
     dataset = dataset.with_ocr_engine(ocr_engine)
     txt_path = resolve_ocr_txt_path(dataset, ocr_rel)
@@ -732,6 +970,8 @@ def extract_page_detail(dataset: DatasetConfig, ocr_rel: str, keywords: list[str
         "image_height": imginfo.get("img_height") or 0,
         "boxes": boxes,
         "image_name": image_path.name,
+        "prev_page_ocr_rel": resolve_adjacent_page_ocr_rel(dataset, ocr_rel, -1, ocr_engine),
+        "next_page_ocr_rel": resolve_adjacent_page_ocr_rel(dataset, ocr_rel, 1, ocr_engine),
     }
 
 
