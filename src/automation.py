@@ -60,6 +60,7 @@ class AutomationRunner:
         device: str = "cpu",
         ocr_engine: str = "ndlkotenocr-lite",
         target_path: str = "",
+        target_paths: list[str] | None = None,
         force: bool = False,
         python: str = sys.executable,
     ) -> tuple[bool, str]:
@@ -75,6 +76,7 @@ class AutomationRunner:
                 "device": device,
                 "ocr_engine": ocr_engine,
                 "target_path": target_path,
+                "target_paths": list(target_paths or []),
                 "force": force,
                 "python": python,
             },
@@ -98,7 +100,7 @@ class AutomationRunner:
             self._state.summary = summary
             self._state.logs.append(message)
 
-    def _run(self, *, dpi: int, image_format: str, device: str, ocr_engine: str, target_path: str, force: bool, python: str) -> None:
+    def _run(self, *, dpi: int, image_format: str, device: str, ocr_engine: str, target_path: str, target_paths: list[str], force: bool, python: str) -> None:
         summary: dict[str, int] = {}
         try:
             dataset = self.base_dataset.with_ocr_engine(ocr_engine)
@@ -106,9 +108,10 @@ class AutomationRunner:
             dataset.image_root.mkdir(parents=True, exist_ok=True)
             dataset.ocr_root.mkdir(parents=True, exist_ok=True)
             self._log(f"OCRエンジン: {ocr_engine}")
-            self._log(f"対象: {target_path or 'すべて'}")
+            selected_targets = target_paths or ([target_path] if target_path else [])
+            self._log(f"対象: {', '.join(selected_targets) if selected_targets else 'すべて'}")
             self._log(f"上書き処理: {'有効' if force else '無効'}")
-            sources = selected_source_files(dataset, target_path)
+            sources = selected_source_files(dataset, target_path, selected_targets)
             image_summary = sync_images(dataset, dpi=dpi, image_format=image_format, sources=sources, force=force, log=self._log)
             summary.update({f"image_{key}": value for key, value in image_summary.items()})
             image_paths = selected_image_paths(dataset, sources)
@@ -155,13 +158,30 @@ def resolve_source_target(dataset: DatasetConfig, target_path: str) -> Path:
     return candidate
 
 
-def selected_source_files(dataset: DatasetConfig, target_path: str = "") -> list[Path]:
-    target = resolve_source_target(dataset, target_path)
-    if target.is_dir():
-        return source_files(target)
-    if target.is_file() and (is_pdf_file(target) or target.suffix.lower() in IMAGE_EXTENSIONS):
-        return [target]
-    raise ValueError(f"PDFまたは画像ファイルを指定してください: {target}")
+def selected_source_files(dataset: DatasetConfig, target_path: str = "", target_paths: list[str] | None = None) -> list[Path]:
+    raw_targets = [path for path in (target_paths or []) if str(path).strip()]
+    if not raw_targets:
+        raw_targets = [target_path] if target_path.strip() else []
+    if not raw_targets:
+        return source_files(dataset.source_root)
+
+    collected: list[Path] = []
+    seen: set[Path] = set()
+    for raw_target in raw_targets:
+        target = resolve_source_target(dataset, raw_target)
+        if target.is_dir():
+            for path in source_files(target):
+                if path not in seen:
+                    seen.add(path)
+                    collected.append(path)
+            continue
+        if target.is_file() and (is_pdf_file(target) or target.suffix.lower() in IMAGE_EXTENSIONS):
+            if target not in seen:
+                seen.add(target)
+                collected.append(target)
+            continue
+        raise ValueError(f"PDFまたは画像ファイルを指定してください: {target}")
+    return collected
 
 
 def expected_pdf_images(pdf_path: Path, dataset: DatasetConfig, image_format: str) -> list[Path] | None:

@@ -4,18 +4,22 @@ import argparse
 import html
 import json
 import mimetypes
+import shutil
 import sys
 import threading
 import webbrowser
 from dataclasses import dataclass
+from email.parser import BytesParser
+from email.policy import default
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
 from . import search
-from .automation import AutomationRunner
+from .automation import AutomationRunner, source_files
 from .config import DEFAULT_CONFIG, DatasetConfig, load_config
+from .prepare import is_pdf_file
 
 
 @dataclass(frozen=True)
@@ -29,6 +33,12 @@ class DisplayHit:
 
 class ReusableThreadingHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
+
+
+@dataclass(frozen=True)
+class UploadedFile:
+    filename: str
+    content: bytes
 
 
 HTML_PAGE = """<!doctype html>
@@ -155,6 +165,9 @@ HTML_PAGE = """<!doctype html>
     .controls { display: grid; grid-template-columns: 1.6fr 160px 160px; gap: 12px; align-items: end; }
     .process-controls { display: grid; grid-template-columns: 180px 180px 180px 220px 1fr; gap: 12px; align-items: end; }
     .process-target { display: grid; grid-template-columns: 1fr 220px; gap: 12px; align-items: end; margin-top: 12px; }
+    .process-target-main { display: grid; gap: 10px; }
+    .picker-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .picker-note { color: var(--muted); font-size: 13px; line-height: 1.5; }
     label { display: block; font-size: 13px; font-weight: 700; color: var(--muted); margin-bottom: 8px; }
     input[type="text"], input[type="number"], select {
       width: 100%;
@@ -290,7 +303,19 @@ HTML_PAGE = """<!doctype html>
           <div><button id="processButton" class="primary" type="button">差分だけ自動処理する</button></div>
         </div>
         <div class="process-target">
-          <div><label for="processTargetPath">対象ファイル/ディレクトリ (空欄なら全体)</label><input id="processTargetPath" type="text" placeholder="例: 資料名.pdf / 写真資料 / folder\\image.jpg"></div>
+          <div class="process-target-main">
+            <div>
+              <label for="processTargetPath">対象ファイル/ディレクトリ (空欄なら全体)</label>
+              <input id="processTargetPath" type="text" placeholder="例: 資料名.pdf / 写真資料 / /Users/name/Documents/file.pdf">
+            </div>
+            <div class="picker-row">
+              <button id="processPickFiles" class="secondary" type="button">ファイル選択</button>
+              <button id="processPickFolder" class="secondary" type="button">フォルダ選択</button>
+              <input id="processFileInput" type="file" accept=".pdf,image/*" multiple hidden>
+              <input id="processFolderInput" type="file" webkitdirectory directory multiple hidden>
+            </div>
+            <div class="picker-note" id="processSelectionNote">直接入力でも、Finder / エクスプローラーでの選択でも指定できます。`sources`外の指定は`sources`直下へコピーしてから処理します。</div>
+          </div>
           <label class="checkbox"><input id="processForce" type="checkbox"> 差分以外も上書き処理する</label>
         </div>
         <div class="status" id="processStatus">`data/default/sources`にPDFや画像を置いてから実行してください。対象パスは`sources`からの相対パスで指定できます。</div>
@@ -329,13 +354,16 @@ HTML_PAGE = """<!doctype html>
       processButton: document.getElementById("processButton"), processStatus: document.getElementById("processStatus"),
       processDpi: document.getElementById("processDpi"), processFormat: document.getElementById("processFormat"), processDevice: document.getElementById("processDevice"),
       processOcrEngine: document.getElementById("processOcrEngine"), processTargetPath: document.getElementById("processTargetPath"),
+      processPickFiles: document.getElementById("processPickFiles"), processPickFolder: document.getElementById("processPickFolder"),
+      processFileInput: document.getElementById("processFileInput"), processFolderInput: document.getElementById("processFolderInput"),
+      processSelectionNote: document.getElementById("processSelectionNote"),
       processForce: document.getElementById("processForce"),
       processLog: document.getElementById("processLog"), metricImageCreated: document.getElementById("metricImageCreated"),
       metricImageSkipped: document.getElementById("metricImageSkipped"), metricOcrCreated: document.getElementById("metricOcrCreated"),
       metricOcrSkipped: document.getElementById("metricOcrSkipped"), metricImageFailed: document.getElementById("metricImageFailed"),
       metricOcrFailed: document.getElementById("metricOcrFailed"),
     };
-    let lastQuery = null; let currentRows = [];
+    let lastQuery = null; let currentRows = []; let selectedUploads = [];
     function setStatus(text) { elements.status.textContent = text; }
     function escapeHtml(text) { return String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"); }
     function escapeRegExp(text) { return String(text).replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&"); }
@@ -428,7 +456,7 @@ HTML_PAGE = """<!doctype html>
     }
     function renderProcessStatus(data) {
       elements.processButton.disabled = Boolean(data.running);
-      elements.processStatus.textContent = data.message || "待機中です。";
+      elements.processStatus.textContent = data.error || data.message || "待機中です。";
       const summary = data.summary || {};
       elements.metricImageCreated.textContent = summary.image_created || 0;
       elements.metricImageSkipped.textContent = summary.image_skipped || 0;
@@ -439,6 +467,21 @@ HTML_PAGE = """<!doctype html>
       elements.processLog.textContent = (data.logs && data.logs.length) ? data.logs.join("\\n") : "まだ処理ログはありません。";
       elements.processLog.scrollTop = elements.processLog.scrollHeight;
     }
+    function clearSelectedUploads() {
+      selectedUploads = [];
+      elements.processFileInput.value = "";
+      elements.processFolderInput.value = "";
+      elements.processSelectionNote.textContent = "直接入力でも、Finder / エクスプローラーでの選択でも指定できます。`sources`外の指定は`sources`直下へコピーしてから処理します。";
+    }
+    function describeSelectedUploads(files) {
+      if (!files.length) {
+        clearSelectedUploads();
+        return;
+      }
+      const names = [...new Set(files.map((file) => (file.webkitRelativePath || file.name).split("/")[0]))];
+      elements.processTargetPath.value = names.join(", ");
+      elements.processSelectionNote.textContent = `選択済み: ${names.join(", ")} (${files.length}件)。このまま開始すると、sources直下へ取り込みます。`;
+    }
     async function pollProcessStatus() {
       const response = await fetch("/api/process/status");
       if (response.ok) renderProcessStatus(await response.json());
@@ -446,20 +489,38 @@ HTML_PAGE = """<!doctype html>
     async function startProcess() {
       elements.processButton.disabled = true;
       elements.processStatus.textContent = "自動処理を開始しています...";
-      const payload = {
-        dpi: Number(elements.processDpi.value || 300),
-        image_format: elements.processFormat.value,
-        device: elements.processDevice.value,
-        ocr_engine: elements.processOcrEngine.value,
-        target_path: elements.processTargetPath.value.trim(),
-        force: elements.processForce.checked,
-      };
-      const response = await fetch("/api/process/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      let response;
+      if (selectedUploads.length) {
+        const form = new FormData();
+        form.set("dpi", String(Number(elements.processDpi.value || 300)));
+        form.set("image_format", elements.processFormat.value);
+        form.set("device", elements.processDevice.value);
+        form.set("ocr_engine", elements.processOcrEngine.value);
+        form.set("target_path", elements.processTargetPath.value.trim());
+        form.set("force", elements.processForce.checked ? "1" : "0");
+        for (const file of selectedUploads) form.append("upload", file, file.webkitRelativePath || file.name);
+        response = await fetch("/api/process/start", { method: "POST", body: form });
+      } else {
+        const payload = {
+          dpi: Number(elements.processDpi.value || 300),
+          image_format: elements.processFormat.value,
+          device: elements.processDevice.value,
+          ocr_engine: elements.processOcrEngine.value,
+          target_path: elements.processTargetPath.value.trim(),
+          force: elements.processForce.checked,
+        };
+        response = await fetch("/api/process/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      }
       const data = await response.json();
       renderProcessStatus(data);
       if (!response.ok) elements.processButton.disabled = false;
     }
     elements.processButton.addEventListener("click", startProcess);
+    elements.processPickFiles.addEventListener("click", () => elements.processFileInput.click());
+    elements.processPickFolder.addEventListener("click", () => elements.processFolderInput.click());
+    elements.processFileInput.addEventListener("change", () => { selectedUploads = [...elements.processFileInput.files]; describeSelectedUploads(selectedUploads); });
+    elements.processFolderInput.addEventListener("change", () => { selectedUploads = [...elements.processFolderInput.files]; describeSelectedUploads(selectedUploads); });
+    elements.processTargetPath.addEventListener("input", () => { if (selectedUploads.length) clearSelectedUploads(); });
     window.setInterval(pollProcessStatus, 2000);
     pollProcessStatus();
   </script>
@@ -473,6 +534,92 @@ def render_html(dataset: DatasetConfig) -> str:
         HTML_PAGE.replace("__DATASET_NAME__", html.escape(dataset.name))
         .replace("__DATASET_ROOT__", html.escape(str(dataset.root)))
     )
+
+
+def parse_multipart_form(content_type: str, body: bytes) -> tuple[dict[str, str], list[UploadedFile]]:
+    message = BytesParser(policy=default).parsebytes(
+        f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8") + body
+    )
+    fields: dict[str, str] = {}
+    uploads: list[UploadedFile] = []
+    for part in message.iter_parts():
+        name = part.get_param("name", header="content-disposition") or ""
+        filename = part.get_filename()
+        payload = part.get_payload(decode=True) or b""
+        if filename is None:
+            fields[name] = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+            continue
+        uploads.append(UploadedFile(filename=filename, content=payload))
+    return fields, uploads
+
+
+def normalize_uploaded_path(filename: str) -> Path:
+    normalized = filename.replace("\\", "/").strip("/")
+    if not normalized:
+        raise ValueError("選択ファイル名が不正です。")
+    path = Path(normalized)
+    if path.is_absolute() or any(part in {"", ".", ".."} for part in path.parts):
+        raise ValueError(f"選択ファイル名が不正です: {filename}")
+    return path
+
+
+def import_uploaded_sources(dataset: DatasetConfig, uploads: list[UploadedFile]) -> list[str]:
+    if not uploads:
+        return []
+    dataset.source_root.mkdir(parents=True, exist_ok=True)
+    planned: list[tuple[Path, UploadedFile, Path]] = []
+    source_root = dataset.source_root.resolve()
+    imported_roots: list[str] = []
+    for upload in uploads:
+        rel_path = normalize_uploaded_path(upload.filename)
+        destination = (dataset.source_root / rel_path).resolve()
+        destination.relative_to(source_root)
+        if destination.exists():
+            raise FileExistsError(f"sources配下に同名ファイル/フォルダが既に存在します: {rel_path}")
+        planned.append((destination, upload, rel_path))
+        root_name = rel_path.parts[0]
+        if root_name not in imported_roots:
+            imported_roots.append(root_name)
+    for destination, upload, _ in planned:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(upload.content)
+    return imported_roots
+
+
+def import_external_target(dataset: DatasetConfig, target_path: str) -> list[str]:
+    raw_target = target_path.strip().strip('"').strip("'")
+    if not raw_target:
+        return []
+    source_root = dataset.source_root.resolve()
+    normalized = raw_target.replace("\\", "/")
+    raw_path = Path(normalized).expanduser()
+    candidate = raw_path.resolve() if raw_path.is_absolute() else (source_root / raw_path).resolve()
+    if not candidate.exists():
+        raise FileNotFoundError(f"対象パスが見つかりません: {target_path}")
+    try:
+        rel = candidate.relative_to(source_root)
+    except ValueError:
+        dataset.source_root.mkdir(parents=True, exist_ok=True)
+        destination = dataset.source_root / candidate.name
+        if destination.exists():
+            raise FileExistsError(f"sources配下に同名ファイル/フォルダが既に存在します: {destination.name}")
+        if candidate.is_file():
+            if not is_pdf_file(candidate) and candidate.suffix.lower() not in search.IMAGE_EXTENSIONS:
+                raise ValueError(f"PDFまたは画像ファイルを指定してください: {target_path}")
+            shutil.copy2(candidate, destination)
+        elif candidate.is_dir():
+            if not source_files(candidate):
+                raise ValueError(f"選択フォルダ内にPDFまたは画像ファイルが見つかりません: {target_path}")
+            shutil.copytree(candidate, destination)
+        else:
+            raise ValueError(f"ファイルまたはフォルダを指定してください: {target_path}")
+        rel = destination.resolve().relative_to(source_root)
+    if candidate.is_file() and not is_pdf_file(candidate) and candidate.suffix.lower() not in search.IMAGE_EXTENSIONS:
+        raise ValueError(f"PDFまたは画像ファイルを指定してください: {target_path}")
+    target = source_root / rel
+    if target.is_dir() and not source_files(target):
+        raise ValueError(f"選択フォルダ内にPDFまたは画像ファイルが見つかりません: {target_path}")
+    return [str(rel)]
 
 
 def normalize_request_keywords(raw_keywords: str) -> list[str]:
@@ -686,13 +833,21 @@ def make_handler(dataset: DatasetConfig):
             try:
                 length = int(self.headers.get("Content-Length", "0") or "0")
                 raw_body = self.rfile.read(length) if length else b"{}"
-                payload = json.loads(raw_body.decode("utf-8") or "{}")
+                content_type = self.headers.get("Content-Type", "")
+                imported_paths: list[str] = []
+                if content_type.startswith("multipart/form-data"):
+                    fields, uploads = parse_multipart_form(content_type, raw_body)
+                    payload: dict[str, object] = fields
+                    imported_paths = import_uploaded_sources(dataset, uploads)
+                else:
+                    payload = json.loads(raw_body.decode("utf-8") or "{}")
                 dpi = int(payload.get("dpi", 300) or 300)
                 image_format = str(payload.get("image_format", "jpg") or "jpg")
                 device = str(payload.get("device", "cpu") or "cpu")
                 ocr_engine = str(payload.get("ocr_engine", dataset.ocr_engine) or dataset.ocr_engine)
                 target_path = str(payload.get("target_path", "") or "")
-                force = bool(payload.get("force", False))
+                force_raw = payload.get("force", False)
+                force = force_raw if isinstance(force_raw, bool) else str(force_raw) == "1"
                 if image_format not in {"jpg", "png"}:
                     self.respond_json({"error": "Unsupported image format."}, status=HTTPStatus.BAD_REQUEST)
                     return
@@ -702,21 +857,27 @@ def make_handler(dataset: DatasetConfig):
                 if ocr_engine not in {"ndlkotenocr-lite", "ndlocr-lite"}:
                     self.respond_json({"error": "Unsupported OCR engine."}, status=HTTPStatus.BAD_REQUEST)
                     return
+                if not imported_paths and target_path.strip():
+                    imported_paths = import_external_target(dataset, target_path)
                 ok, message = automation_runner.start(
                     dpi=dpi,
                     image_format=image_format,
                     device=device,
                     ocr_engine=ocr_engine,
-                    target_path=target_path,
+                    target_path="" if imported_paths else target_path,
+                    target_paths=imported_paths,
                     force=force,
                     python=sys.executable,
                 )
                 status = HTTPStatus.OK if ok else HTTPStatus.CONFLICT
                 snapshot = automation_runner.snapshot()
-                snapshot["message"] = message
+                if imported_paths:
+                    snapshot["message"] = f"{message} 取り込み対象: {', '.join(imported_paths)}"
+                else:
+                    snapshot["message"] = message
                 self.respond_json(snapshot, status=status)
             except Exception as exc:
-                self.respond_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                self.respond_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
         def handle_page_detail(self, query: str) -> None:
             try:
