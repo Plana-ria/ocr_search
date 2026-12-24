@@ -43,8 +43,9 @@ class JobState:
 
 
 class AutomationRunner:
-    def __init__(self, dataset: DatasetConfig) -> None:
+    def __init__(self, dataset: DatasetConfig, on_finish: Callable[[], None] | None = None) -> None:
         self.base_dataset = dataset
+        self._on_finish = on_finish
         self._lock = threading.Lock()
         self._state = JobState()
 
@@ -99,6 +100,8 @@ class AutomationRunner:
             self._state.message = message
             self._state.summary = summary
             self._state.logs.append(message)
+        if self._on_finish:
+            self._on_finish()
 
     def _run(self, *, dpi: int, image_format: str, device: str, ocr_engine: str, target_path: str, target_paths: list[str], force: bool, python: str) -> None:
         summary: dict[str, int] = {}

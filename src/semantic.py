@@ -13,6 +13,7 @@ from pathlib import Path
 from .config import DEFAULT_CONFIG, DatasetConfig, load_config
 from .search import SearchHit, parse_page_number, resolve_source_path
 from .layout_chunks import Passage, layout_chunks, matching_line_ids
+from .index_session import index_session
 
 MODEL = "intfloat/multilingual-e5-small"
 REVISION = "614241f622f53c4eeff9890bdc4f31cfecc418b3"
@@ -113,12 +114,12 @@ def _connect(path: Path, chunking: str = "layout"):
         if chunking == "fixed" else [MODEL, REVISION, "layout-v1", 192, 256]
     )
     row = db.execute("SELECT value FROM metadata WHERE key='signature'").fetchone()
-    if row and row[0] != signature:
+    if not row or row[0] != signature:
         with db:
-            db.execute("DELETE FROM files")
-            db.execute("DELETE FROM metadata")
-    with db:
-        db.execute("INSERT OR REPLACE INTO metadata VALUES ('signature', ?)", (signature,))
+            if row:
+                db.execute("DELETE FROM files")
+                db.execute("DELETE FROM metadata")
+            db.execute("INSERT OR REPLACE INTO metadata VALUES ('signature', ?)", (signature,))
     return db
 
 
@@ -186,9 +187,14 @@ def semantic_search(dataset: DatasetConfig, query: str, limit: int = 20, encoder
     query = query.strip()
     if not query or limit < 1:
         raise ValueError("検索文と1以上の件数を指定してください。")
-    if not dataset.ocr_root.is_dir() or next(dataset.ocr_root.rglob("*.txt"), None) is None:
+    if not dataset.ocr_root.is_dir():
         raise ValueError(f"OCRテキストがありません。先にOCRを実行してください。保存先: {dataset.ocr_root}")
     with _LOCK:
+        path = index_path(dataset, chunking)
+        generation = index_session.generation(dataset.ocr_root)
+        stats = index_session.verified(dataset.ocr_root, path, generation)
+        if stats is None and next(dataset.ocr_root.rglob("*.txt"), None) is None:
+            raise ValueError(f"OCRテキストがありません。先にOCRを実行してください。保存先: {dataset.ocr_root}")
         if progress:
             progress("model", 0, 0)
         encoder = encoder or get_encoder()
@@ -196,10 +202,13 @@ def semantic_search(dataset: DatasetConfig, query: str, limit: int = 20, encoder
             progress("model", 0, 0, encoder.device)
         if encoder.token_count("query: " + query) > MAX_TOKENS:
             raise ValueError("検索文がモデルのトークン上限を超えています。")
-        if progress:
-            progress("scanning", 0, 0)
-        stats = sync_index(dataset, encoder, chunking,
-                           (lambda n, total: progress("indexing", n, total)) if progress else None)
+        if stats is None:
+            if progress:
+                progress("scanning", 0, 0)
+            stats = sync_index(dataset, encoder, chunking,
+                               (lambda n, total: progress("indexing", n, total)) if progress else None)
+            if stats["passages"]:
+                index_session.remember(dataset.ocr_root, path, generation, stats)
         if progress:
             progress("searching", stats["pages"], stats["pages"])
         if not stats["passages"]:

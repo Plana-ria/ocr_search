@@ -260,3 +260,5 @@ python -m src.gui --dataset default
 この設定ではGUIのOCR作成機能を無効にします。索引はプロジェクトの `outputs/semantic_index/` に保存します。保存先を変更する場合は `OCR_SEARCH_INDEX_ROOT` を指定してください。資料ごとに別の保存先を使用してください。解除するには `unset OCR_SEARCH_DATA_ROOT OCR_SEARCH_INDEX_ROOT` を実行します。
 
 意味検索中は GUI に索引確認のページ数と進捗率を表示します。モデル配置後は実際の PyTorch デバイス（MPS、CUDA、CPU）も表示します。
+
+GUIは起動後の初回の意味検索で索引を確認します。以後は確認済みの索引を使います。GUIからOCR処理を開始・終了すると確認済み状態を解除し、次の検索で差分を確認します。外部でOCRファイルを変更した場合はGUIを再起動してください。

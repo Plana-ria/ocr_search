@@ -61,13 +61,16 @@ class ProgressTests(unittest.TestCase):
                 (ocr / f"page-{i:03d}.txt").write_text("文章。", encoding="utf8")
             ds = DatasetConfig("test", root, root/"sources", root/"images", ocr, root/"results")
             events = []
-            for _ in range(2):
+            for attempt in range(2):
                 events.clear()
                 semantic_search(ds, "文章", encoder=TestEncoder(),
                                 progress=lambda *event: events.append(event))
                 self.assertIn(("model", 0, 0), events)
-                self.assertIn(("scanning", 0, 0), events)
-                self.assertEqual([e[1] for e in events if e[0] == "indexing"], [0, 1, 2, 3])
+                if attempt == 0:
+                    self.assertIn(("scanning", 0, 0), events)
+                    self.assertEqual([e[1] for e in events if e[0] == "indexing"], [0, 1, 2, 3])
+                else:
+                    self.assertFalse(any(e[0] in {"scanning", "indexing"} for e in events))
                 self.assertEqual(events[-1], ("searching", 3, 3))
 
 

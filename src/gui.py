@@ -21,6 +21,7 @@ from . import search
 from .automation import AutomationRunner, source_files
 from .config import DEFAULT_CONFIG, DatasetConfig, load_config
 from .index_progress import IndexProgress
+from .index_session import index_session
 from .prepare import is_pdf_file
 
 
@@ -905,7 +906,7 @@ def normalize_request_keywords(raw_keywords: str) -> list[str]:
 
 def build_display_hits(dataset: DatasetConfig, keywords: list[str], ignore_case: bool, context_chars: int, ocr_engine: str | None = None, mode: str = "keyword", limit: int = 300, chunking: str = "layout", progress=None) -> list[DisplayHit]:
     effective_dataset = dataset.with_ocr_engine(ocr_engine)
-    if not effective_dataset.ocr_root.is_dir() or next(effective_dataset.ocr_root.rglob("*.txt"), None) is None:
+    if not effective_dataset.ocr_root.is_dir() or (mode != "semantic" and next(effective_dataset.ocr_root.rglob("*.txt"), None) is None):
         raise ValueError(
             f"OCRテキストがありません。選択中のデータセット・OCRエンジンを確認し、"
             f"「PDF/画像からOCR作成」で処理してください。保存先: {effective_dataset.ocr_root}"
@@ -1074,7 +1075,15 @@ def format_hits(dataset: DatasetConfig, hits: list[DisplayHit], fmt: str, ocr_en
 
 
 def make_handler(dataset: DatasetConfig):
-    automation_runner = AutomationRunner(dataset)
+    def update_ocr_indexes(started: bool):
+        for engine in ("ndlkotenocr-lite", "ndlocr-lite"):
+            root = dataset.with_ocr_engine(engine).ocr_root
+            if started:
+                index_session.begin_update(root)
+            else:
+                index_session.end_update(root)
+
+    automation_runner = AutomationRunner(dataset, on_finish=lambda: update_ocr_indexes(False))
     index_progress = IndexProgress()
 
     class OCRHighlightHandler(BaseHTTPRequestHandler):
@@ -1192,16 +1201,23 @@ def make_handler(dataset: DatasetConfig):
                     return
                 if not imported_paths and target_path.strip():
                     imported_paths = import_external_target(dataset, target_path)
-                ok, message = automation_runner.start(
-                    dpi=dpi,
-                    image_format=image_format,
-                    device=device,
-                    ocr_engine=ocr_engine,
-                    target_path="" if imported_paths else target_path,
-                    target_paths=imported_paths,
-                    force=force,
-                    python=sys.executable,
-                )
+                update_ocr_indexes(True)
+                try:
+                    ok, message = automation_runner.start(
+                        dpi=dpi,
+                        image_format=image_format,
+                        device=device,
+                        ocr_engine=ocr_engine,
+                        target_path="" if imported_paths else target_path,
+                        target_paths=imported_paths,
+                        force=force,
+                        python=sys.executable,
+                    )
+                except Exception:
+                    update_ocr_indexes(False)
+                    raise
+                if not ok:
+                    update_ocr_indexes(False)
                 status = HTTPStatus.OK if ok else HTTPStatus.CONFLICT
                 snapshot = automation_runner.snapshot()
                 if imported_paths:
