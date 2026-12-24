@@ -681,7 +681,6 @@ HTML_PAGE = """<!doctype html>
       else if (event.key === "Escape") { elements.viewerModal.classList.remove("open"); }
     });
     applyZoom(currentZoom);
-    elements.keywords.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); searchResults(); } });
     for (const button of document.querySelectorAll(".tab-button")) {
       button.addEventListener("click", () => {
         for (const item of document.querySelectorAll(".tab-button")) {
