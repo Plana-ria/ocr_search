@@ -38,6 +38,7 @@ class E5Encoder:
             "cuda" if torch.cuda.is_available() else "cpu"
         )
         self.model = SentenceTransformer(MODEL, revision=REVISION, device=device)
+        self.device = str(self.model.device)
         self.tokenizer = self.model.tokenizer
 
     def token_count(self, text: str) -> int:
@@ -133,6 +134,8 @@ def sync_index(dataset: DatasetConfig, encoder=None, chunking: str = "layout", p
             seen = set()
             updated = 0
             paths = sorted(dataset.ocr_root.rglob("*.txt"))
+            if progress:
+                progress(0, len(paths))
             for number, path in enumerate(paths, 1):
                 rel = path.relative_to(dataset.ocr_root).as_posix()
                 seen.add(rel)
@@ -141,9 +144,9 @@ def sync_index(dataset: DatasetConfig, encoder=None, chunking: str = "layout", p
                 layout_bytes = json_path.read_bytes() if chunking == "layout" and json_path.is_file() else None
                 digest = hashlib.sha256(content if chunking == "fixed" else
                     hashlib.sha256(content).digest() + hashlib.sha256(layout_bytes or b"").digest()).hexdigest()
-                if progress and (number == 1 or number % 100 == 0 or number == len(paths)):
-                    progress(number, len(paths))
                 if known.get(rel) == digest:
+                    if progress:
+                        progress(number, len(paths))
                     continue
                 text = content.decode("utf-8", errors="replace")
                 if text.strip():
@@ -165,6 +168,8 @@ def sync_index(dataset: DatasetConfig, encoder=None, chunking: str = "layout", p
                 updated += 1
                 if updated % 100 == 0:
                     db.commit()
+                if progress:
+                    progress(number, len(paths))
             removed = set(known) - seen
             db.executemany("DELETE FROM files WHERE path=?", ((p,) for p in removed))
             db.commit()
@@ -177,17 +182,26 @@ def sync_index(dataset: DatasetConfig, encoder=None, chunking: str = "layout", p
             db.close()
 
 
-def semantic_search(dataset: DatasetConfig, query: str, limit: int = 20, encoder=None, chunking: str = "layout") -> list[SearchHit]:
+def semantic_search(dataset: DatasetConfig, query: str, limit: int = 20, encoder=None, chunking: str = "layout", progress=None) -> list[SearchHit]:
     query = query.strip()
     if not query or limit < 1:
         raise ValueError("検索文と1以上の件数を指定してください。")
     if not dataset.ocr_root.is_dir() or next(dataset.ocr_root.rglob("*.txt"), None) is None:
         raise ValueError(f"OCRテキストがありません。先にOCRを実行してください。保存先: {dataset.ocr_root}")
     with _LOCK:
+        if progress:
+            progress("model", 0, 0)
         encoder = encoder or get_encoder()
+        if progress and getattr(encoder, "device", None):
+            progress("model", 0, 0, encoder.device)
         if encoder.token_count("query: " + query) > MAX_TOKENS:
             raise ValueError("検索文がモデルのトークン上限を超えています。")
-        stats = sync_index(dataset, encoder, chunking)
+        if progress:
+            progress("scanning", 0, 0)
+        stats = sync_index(dataset, encoder, chunking,
+                           (lambda n, total: progress("indexing", n, total)) if progress else None)
+        if progress:
+            progress("searching", stats["pages"], stats["pages"])
         if not stats["passages"]:
             raise ValueError("OCRテキストに索引化できる本文がありません。OCR結果を確認してください。")
         import numpy as np
@@ -237,7 +251,8 @@ def main() -> int:
         dataset = load_config(args.config, args.dataset).with_ocr_engine(args.ocr_engine)
         if args.command == "index":
             print(json.dumps(sync_index(dataset, chunking=args.chunking,
-                progress=lambda n, total: print(f"OCR確認 {n}/{total}", file=sys.stderr, flush=True)), ensure_ascii=False))
+                progress=lambda n, total: print(f"OCR確認 {n}/{total}", file=sys.stderr, flush=True)
+                if n == 0 or n % 100 == 0 or n == total else None), ensure_ascii=False))
         else:
             for hit in semantic_search(dataset, args.query, args.limit, chunking=args.chunking):
                 print(json.dumps({"source_path": str(hit.source_path), "page": hit.page,

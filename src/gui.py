@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, quote, urlparse
 from . import search
 from .automation import AutomationRunner, source_files
 from .config import DEFAULT_CONFIG, DatasetConfig, load_config
+from .index_progress import IndexProgress
 from .prepare import is_pdf_file
 
 
@@ -412,6 +413,10 @@ HTML_PAGE = """<!doctype html>
           <button id="downloadJson" class="secondary" type="button" hidden>JSON保存</button>
         </div>
         <div class="status" id="status">キーワードを入力して検索できます。</div>
+        <div id="indexProgress" hidden>
+          <progress id="indexProgressBar" style="width:min(500px, 100%)" aria-label="索引作成の進捗"></progress>
+          <span id="indexProgressText"></span>
+        </div>
         <div class="summary" id="summary"></div>
         <section class="results">
           <div class="section-head">Search Results</div>
@@ -520,6 +525,8 @@ HTML_PAGE = """<!doctype html>
       chunking: document.getElementById("chunking"), chunkingSetting: document.getElementById("chunkingSetting"),
       keywords: document.getElementById("keywords"), searchMode: document.getElementById("searchMode"), contextChars: document.getElementById("contextChars"),
       maxResults: document.getElementById("maxResults"), ignoreCase: document.getElementById("ignoreCase"), searchOcrEngine: document.getElementById("searchOcrEngine"),
+      indexProgress: document.getElementById("indexProgress"), indexProgressBar: document.getElementById("indexProgressBar"),
+      indexProgressText: document.getElementById("indexProgressText"),
       searchButton: document.getElementById("searchButton"), status: document.getElementById("status"),
       summary: document.getElementById("summary"), resultsBody: document.getElementById("resultsBody"),
       downloadCsv: document.getElementById("downloadCsv"), downloadTsv: document.getElementById("downloadTsv"),
@@ -642,9 +649,41 @@ HTML_PAGE = """<!doctype html>
       if (nextIndex < 0 || nextIndex >= currentRows.length) return;
       await openResult(nextIndex);
     }
+    function watchIndexProgress(id) {
+      let active = true; let timer = null;
+      elements.indexProgress.hidden = false;
+      elements.indexProgressBar.removeAttribute("value");
+      elements.indexProgressText.textContent = "準備中…";
+      async function poll() {
+        try {
+          const response = await fetch(`/api/semantic/status?id=${encodeURIComponent(id)}`, {cache: "no-store"});
+          const state = await response.json();
+          if (!active) return;
+          const labels = {waiting: "準備中", model: "モデル準備中", scanning: "OCRファイル確認中", searching: "検索中", done: "完了", error: "処理失敗"};
+          const device = state.device ? " / " + state.device.toUpperCase() : "";
+          if (state.phase === "indexing" && state.total > 0) {
+            const percent = Math.min(100, Math.floor(100 * state.completed / state.total));
+            elements.indexProgressBar.max = state.total;
+            elements.indexProgressBar.value = state.completed;
+            elements.indexProgressText.textContent = `索引更新 ${state.completed}/${state.total} ページ (${percent}%)` + device;
+          } else {
+            elements.indexProgressBar.removeAttribute("value");
+            elements.indexProgressText.textContent = (labels[state.phase] || "処理中") + "…" + device;
+          }
+        } catch (_) { /* Search response reports errors. */ }
+        if (active) timer = setTimeout(poll, 1000);
+      }
+      poll();
+      return () => { active = false; clearTimeout(timer); elements.indexProgress.hidden = true; };
+    }
     async function searchResults() {
       if (!elements.keywords.value.trim()) { setStatus("キーワードを入力してください。"); return; }
       const params = buildQuery("json"); lastQuery = new URLSearchParams(params); updateDownloadButtons(); elements.searchButton.disabled = true;
+      let stopProgress = () => {};
+      if (elements.searchMode.value === "semantic") {
+        const id = globalThis.crypto?.randomUUID?.() || String(Date.now()) + "-" + Math.random().toString(36).slice(2);
+        params.set("progress_id", id); stopProgress = watchIndexProgress(id);
+      }
       elements.viewerModal.classList.remove("open"); clearViewer("検索結果をクリックすると、ここにページ画像とハイライトが表示されます。"); setStatus("検索中です。少しお待ちください...");
       try {
         const response = await fetch(`/api/search?${params.toString()}`); const data = await response.json();
@@ -652,7 +691,7 @@ HTML_PAGE = """<!doctype html>
         elements.summary.innerHTML = [`ヒット件数: ${data.total_hits}`, `表示件数: ${data.shown_hits}`, `キーワード: ${data.keywords.join(", ")}`].map((part) => `<span>${escapeHtml(part)}</span>`).join("");
         renderRows(data.hits); setStatus(data.truncated ? `検索完了。${data.shown_hits}件で打ち切っています。` : `検索完了。${data.total_hits}件見つかりました。`);
       } catch (error) { elements.summary.innerHTML = ""; renderRows([]); setStatus(error.message || "検索に失敗しました。"); }
-      finally { elements.searchButton.disabled = false; }
+      finally { stopProgress(); elements.searchButton.disabled = false; }
     }
     async function downloadResults(format) {
       if (!lastQuery) return; const params = new URLSearchParams(lastQuery); params.set("format", format);
@@ -864,7 +903,7 @@ def normalize_request_keywords(raw_keywords: str) -> list[str]:
     return search.normalize_keywords([raw_keywords])
 
 
-def build_display_hits(dataset: DatasetConfig, keywords: list[str], ignore_case: bool, context_chars: int, ocr_engine: str | None = None, mode: str = "keyword", limit: int = 300, chunking: str = "layout") -> list[DisplayHit]:
+def build_display_hits(dataset: DatasetConfig, keywords: list[str], ignore_case: bool, context_chars: int, ocr_engine: str | None = None, mode: str = "keyword", limit: int = 300, chunking: str = "layout", progress=None) -> list[DisplayHit]:
     effective_dataset = dataset.with_ocr_engine(ocr_engine)
     if not effective_dataset.ocr_root.is_dir() or next(effective_dataset.ocr_root.rglob("*.txt"), None) is None:
         raise ValueError(
@@ -873,7 +912,7 @@ def build_display_hits(dataset: DatasetConfig, keywords: list[str], ignore_case:
         )
     if mode == "semantic":
         from .semantic import semantic_search
-        hits = semantic_search(effective_dataset, ",".join(keywords), limit, chunking=chunking)
+        hits = semantic_search(effective_dataset, ",".join(keywords), limit, chunking=chunking, progress=progress)
     elif mode == "keyword":
         hits = search.search_dataset(effective_dataset, keywords, ignore_case, True, context_chars)
     else:
@@ -1036,6 +1075,7 @@ def format_hits(dataset: DatasetConfig, hits: list[DisplayHit], fmt: str, ocr_en
 
 def make_handler(dataset: DatasetConfig):
     automation_runner = AutomationRunner(dataset)
+    index_progress = IndexProgress()
 
     class OCRHighlightHandler(BaseHTTPRequestHandler):
         server_version = "GenericOCRSearchGUI/1.0"
@@ -1048,6 +1088,8 @@ def make_handler(dataset: DatasetConfig):
                 self.handle_search(parsed.query)
             elif parsed.path == "/api/page_detail":
                 self.handle_page_detail(parsed.query)
+            elif parsed.path == "/api/semantic/status":
+                self.respond_json(index_progress.snapshot(self.parse_query(parsed.query).get("id", "")))
             elif parsed.path == "/api/process/status":
                 self.handle_process_status()
             elif parsed.path == "/download":
@@ -1089,6 +1131,7 @@ def make_handler(dataset: DatasetConfig):
             return engine
 
         def handle_search(self, query: str) -> None:
+            progress_id = ""
             try:
                 params = self.parse_query(query)
                 keywords, ignore_case, context_chars, max_results = self.parse_search_request(query)
@@ -1100,12 +1143,20 @@ def make_handler(dataset: DatasetConfig):
                 # Semantic queries are natural language, including any commas.
                 if mode == "semantic":
                     keywords = [params.get("keywords", "").strip()]
-                hits = build_display_hits(dataset, keywords, ignore_case, context_chars, ocr_engine, mode, 2147483647, params.get("chunking", "layout"))
+                progress = None
+                if mode == "semantic":
+                    progress_id = params.get("progress_id", "")
+                    index_progress.update(progress_id, "waiting")
+                    progress = lambda phase, completed, total, device=None: index_progress.update(progress_id, phase, completed, total, device)
+                hits = build_display_hits(dataset, keywords, ignore_case, context_chars, ocr_engine, mode, 2147483647, params.get("chunking", "layout"), progress)
+                index_progress.update(progress_id, "done")
                 shown = hits[:max_results]
                 self.respond_json({"keywords": keywords, "ocr_engine": ocr_engine, "total_hits": len(hits), "shown_hits": len(shown), "truncated": len(shown) < len(hits), "hits": serialize_hits(shown)})
             except ValueError as exc:
+                index_progress.update(progress_id, "error")
                 self.respond_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
             except Exception as exc:
+                index_progress.update(progress_id, "error")
                 self.respond_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
         def handle_process_status(self) -> None:
