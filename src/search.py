@@ -27,6 +27,8 @@ class SearchHit:
     txt_path: Path
     matched_keywords: tuple[str, ...]
     excerpt: str
+    score: float | None = None
+    line_ids: tuple[int, ...] = ()
 
 
 def normalize_keywords(raw_keywords: Sequence[str]) -> list[str]:
@@ -92,7 +94,8 @@ def run_ripgrep(ocr_root: Path, keywords: Sequence[str], ignore_case: bool) -> l
     if not rg_path:
         return []
 
-    command = [rg_path, "--files-with-matches", "--fixed-strings", "--glob", "*.txt"]
+    # OCR output is normally gitignored and must still be searchable.
+    command = [rg_path, "--no-ignore", "--files-with-matches", "--fixed-strings", "--glob", "*.txt"]
     if ignore_case:
         command.append("--ignore-case")
     for keyword in keywords:
@@ -234,6 +237,9 @@ def numbered_hits(hits: Sequence[SearchHit]) -> list[tuple[str, SearchHit]]:
 
 def build_tsv_text(hits: Sequence[SearchHit], dataset: DatasetConfig, include_excerpt: bool) -> str:
     headers = ["id", "source_path", "page", "keywords"]
+    scored = any(hit.score is not None for hit in hits)
+    if scored:
+        headers.append("score")
     if include_excerpt:
         headers.append("excerpt")
     lines = ["\t".join(headers)]
@@ -244,6 +250,8 @@ def build_tsv_text(hits: Sequence[SearchHit], dataset: DatasetConfig, include_ex
             "" if hit.page is None else str(hit.page),
             ",".join(hit.matched_keywords),
         ]
+        if scored:
+            values.append("" if hit.score is None else f"{hit.score:.6f}")
         if include_excerpt:
             values.append(hit.excerpt.replace("\t", " "))
         lines.append("\t".join(values))
@@ -254,6 +262,9 @@ def build_csv_text(hits: Sequence[SearchHit], dataset: DatasetConfig, include_ex
     output = StringIO()
     writer = csv.writer(output, lineterminator="\n")
     headers = ["id", "source_path", "page", "keywords"]
+    scored = any(hit.score is not None for hit in hits)
+    if scored:
+        headers.append("score")
     if include_excerpt:
         headers.append("excerpt")
     writer.writerow(headers)
@@ -264,6 +275,8 @@ def build_csv_text(hits: Sequence[SearchHit], dataset: DatasetConfig, include_ex
             "" if hit.page is None else str(hit.page),
             ",".join(hit.matched_keywords),
         ]
+        if scored:
+            row.append("" if hit.score is None else f"{hit.score:.6f}")
         if include_excerpt:
             row.append(hit.excerpt)
         writer.writerow(row)
@@ -279,6 +292,8 @@ def build_json_text(hits: Sequence[SearchHit], dataset: DatasetConfig, include_e
             "page": hit.page,
             "keywords": list(hit.matched_keywords),
         }
+        if hit.score is not None:
+            item["score"] = hit.score
         if include_excerpt:
             item["excerpt"] = hit.excerpt
         payload.append(item)

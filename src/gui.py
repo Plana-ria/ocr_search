@@ -4,6 +4,7 @@ import argparse
 import html
 import json
 import mimetypes
+import os
 import shutil
 import sys
 import threading
@@ -29,6 +30,8 @@ class DisplayHit:
     keywords: tuple[str, ...]
     excerpt: str
     ocr_rel: str
+    score: float | None = None
+    line_ids: tuple[int, ...] = ()
 
 
 class ReusableThreadingHTTPServer(ThreadingHTTPServer):
@@ -163,6 +166,9 @@ HTML_PAGE = """<!doctype html>
     }
     .tab-pane.active { display: block; }
     .controls { display: grid; grid-template-columns: 1.6fr 160px 160px; gap: 12px; align-items: end; }
+    .controls.search-controls { grid-template-columns: 180px minmax(0, 1fr); }
+    .controls.search-settings { grid-template-columns: 180px 130px 130px 180px; margin-top: 12px; }
+    .search-controls > div, .search-settings > div { min-width: 0; }
     .process-controls { display: grid; grid-template-columns: 180px 180px 180px 220px 1fr; gap: 12px; align-items: end; }
     .process-target { display: grid; grid-template-columns: 1fr 220px; gap: 12px; align-items: end; margin-top: 12px; }
     .process-target-main { display: grid; gap: 10px; }
@@ -341,6 +347,11 @@ HTML_PAGE = """<!doctype html>
       color: #a51f1f;
       font-weight: 800;
     }
+    @media (max-width: 600px) {
+      .controls.search-controls { grid-template-columns: minmax(0, 1fr); }
+      .search-controls #searchMode { width: min(180px, 100%); }
+      .controls.search-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
     @media (max-width: 980px) {
       .controls, .process-controls, .process-target, .process-grid, .viewer-layout { grid-template-columns: 1fr; }
       .shell { width: min(100% - 16px, 1360px); }
@@ -382,12 +393,17 @@ HTML_PAGE = """<!doctype html>
       </div>
 
       <div id="searchTab" class="tab-pane active" role="tabpanel">
-        <div class="controls">
-          <div><label for="keywords">キーワード</label><input id="keywords" type="text" placeholder="例: 羅生門, 下人"></div>
+        <div class="controls search-controls">
+          <div><label for="searchMode">検索方法</label><select id="searchMode"><option value="keyword">キーワード検索</option><option value="semantic">意味検索（ベクトル）</option></select></div>
+          <div><label for="keywords">検索語・文章</label><input id="keywords" type="text" placeholder="例: 羅生門, 下人"></div>
+        </div>
+        <div class="controls search-settings">
           <div><label for="searchOcrEngine">OCRエンジン</label><select id="searchOcrEngine"><option value="ndlkotenocr-lite">NDL古典籍OCR-Lite</option><option value="ndlocr-lite">NDLOCR-Lite</option></select></div>
           <div><label for="contextChars">前後の文字数</label><input id="contextChars" type="number" min="0" value="40"></div>
+          <div id="chunkingSetting" hidden><label for="chunking">チャンキング</label><select id="chunking"><option value="layout">版面・文単位</option><option value="fixed">固定長（360文字）</option></select></div>
           <div><label for="maxResults">最大表示件数</label><input id="maxResults" type="number" min="1" value="300"></div>
         </div>
+        <div class="options"><span>意味検索は初回にモデルを取得し、OCR の索引を作成します。類似度順に表示します。</span></div>
         <div class="options"><label class="checkbox"><input id="ignoreCase" type="checkbox"> 大文字小文字を無視</label></div>
         <div class="button-row">
           <button id="searchButton" class="primary" type="button">検索する</button>
@@ -401,7 +417,7 @@ HTML_PAGE = """<!doctype html>
           <div class="section-head">Search Results</div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>ID</th><th>Source</th><th>Page</th><th>Keywords</th><th>Excerpt</th></tr></thead>
+              <thead><tr><th>ID</th><th>Source</th><th>Page</th><th>Keywords / Score</th><th>Excerpt</th></tr></thead>
               <tbody id="resultsBody"><tr><td class="empty" colspan="5">まだ検索結果はありません。</td></tr></tbody>
             </table>
           </div>
@@ -501,7 +517,8 @@ HTML_PAGE = """<!doctype html>
   </div>
   <script>
     const elements = {
-      keywords: document.getElementById("keywords"), contextChars: document.getElementById("contextChars"),
+      chunking: document.getElementById("chunking"), chunkingSetting: document.getElementById("chunkingSetting"),
+      keywords: document.getElementById("keywords"), searchMode: document.getElementById("searchMode"), contextChars: document.getElementById("contextChars"),
       maxResults: document.getElementById("maxResults"), ignoreCase: document.getElementById("ignoreCase"), searchOcrEngine: document.getElementById("searchOcrEngine"),
       searchButton: document.getElementById("searchButton"), status: document.getElementById("status"),
       summary: document.getElementById("summary"), resultsBody: document.getElementById("resultsBody"),
@@ -554,7 +571,7 @@ HTML_PAGE = """<!doctype html>
     }
     function buildQuery(format = "json") {
       const params = new URLSearchParams();
-      params.set("keywords", elements.keywords.value); params.set("context_chars", elements.contextChars.value || "40");
+      params.set("chunking", elements.chunking.value); params.set("mode", elements.searchMode.value); params.set("keywords", elements.keywords.value); params.set("context_chars", elements.contextChars.value || "40");
       params.set("max_results", elements.maxResults.value || "300"); params.set("ignore_case", elements.ignoreCase.checked ? "1" : "0");
       params.set("ocr_engine", elements.searchOcrEngine.value);
       params.set("format", format); return params;
@@ -586,7 +603,7 @@ HTML_PAGE = """<!doctype html>
         updateViewerNav();
         return;
       }
-      elements.resultsBody.innerHTML = rows.map((row, index) => `<tr data-index="${index}"><td>${escapeHtml(row.id)}</td><td>${escapeHtml(row.source_path)}</td><td>${row.page ?? ""}</td><td>${escapeHtml(row.keywords.join(", "))}</td><td>${escapeHtml(row.excerpt || "")}</td></tr>`).join("");
+      elements.resultsBody.innerHTML = rows.map((row, index) => `<tr data-index="${index}"><td>${escapeHtml(row.id)}</td><td>${escapeHtml(row.source_path)}</td><td>${row.page ?? ""}</td><td>${escapeHtml(row.score == null ? row.keywords.join(", ") : Number(row.score).toFixed(4))}</td><td>${escapeHtml(row.excerpt || "")}</td></tr>`).join("");
       for (const tr of elements.resultsBody.querySelectorAll("tr[data-index]")) tr.addEventListener("click", () => openResult(Number(tr.dataset.index)));
       updateActiveRow(); updateViewerNav();
     }
@@ -595,13 +612,14 @@ HTML_PAGE = """<!doctype html>
       elements.pageImage.src = `${data.image_url}&_ts=${Date.now()}`; elements.pageImage.hidden = false; elements.overlay.hidden = false;
       elements.overlay.setAttribute("viewBox", `0 0 ${data.image_width} ${data.image_height}`);
       elements.overlay.innerHTML = data.boxes.map((box) => `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" fill="rgba(234,96,96,0.28)" rx="8" ry="8"></rect>`).join("");
-      elements.lineList.innerHTML = data.boxes.length ? data.boxes.map((box) => `<div class="line-item"><div class="line-tags">${escapeHtml(box.keywords.join(", "))}</div><div>${highlightKeywords(box.text, box.keywords, elements.ignoreCase.checked)}</div></div>`).join("") : '<div class="line-item">OCR行座標が見つからなかったため、画像上のマーカーは表示していません。</div>';
+      elements.lineList.innerHTML = data.boxes.length ? data.boxes.map((box) => `<div class="line-item"><div class="line-tags">${escapeHtml(box.keywords.join(", ") || "検索チャンク")}</div><div>${highlightKeywords(box.text, box.keywords, elements.ignoreCase.checked)}</div></div>`).join("") : '<div class="line-item">対応するOCR行座標がないため、画像上のマーカーは表示していません。</div>';
       currentViewer = data; updateActiveRow(); updateViewerNav();
     }
-    async function loadViewer(ocrRel, keywords) {
+    async function loadViewer(ocrRel, keywords, lineIds = []) {
       clearViewer("ページ画像を読み込んでいます..."); setStatus("ページ画像を読み込んでいます...");
       const params = new URLSearchParams(); params.set("ocr_rel", ocrRel); params.set("keywords", (keywords || []).join(",")); params.set("ignore_case", elements.ignoreCase.checked ? "1" : "0");
       params.set("ocr_engine", lastQuery?.get("ocr_engine") || elements.searchOcrEngine.value);
+      params.set("line_ids", lineIds.join(","));
       try {
         const response = await fetch(`/api/page_detail?${params.toString()}`); const data = await response.json();
         if (!response.ok) throw new Error(data.error || "ページ情報の取得に失敗しました。");
@@ -611,7 +629,7 @@ HTML_PAGE = """<!doctype html>
     async function openResult(index) {
       const row = currentRows[index]; if (!row) return;
       currentResultIndex = index; updateActiveRow(); updateViewerNav();
-      await loadViewer(row.ocr_rel, row.keywords);
+      await loadViewer(row.ocr_rel, row.keywords, row.line_ids || []);
     }
     async function openAdjacentPage(direction) {
       const target = direction < 0 ? currentViewer?.prev_page_ocr_rel : currentViewer?.next_page_ocr_rel;
@@ -642,6 +660,7 @@ HTML_PAGE = """<!doctype html>
       const url = URL.createObjectURL(blob); const anchor = document.createElement("a"); anchor.href = url; anchor.download = `search_results.${format}`;
       document.body.appendChild(anchor); anchor.click(); anchor.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
+    elements.searchMode.addEventListener("change", () => { elements.chunkingSetting.hidden = elements.searchMode.value !== "semantic"; });
     elements.searchButton.addEventListener("click", searchResults);
     elements.downloadCsv.addEventListener("click", () => downloadResults("csv")); elements.downloadTsv.addEventListener("click", () => downloadResults("tsv")); elements.downloadJson.addEventListener("click", () => downloadResults("json"));
     elements.closeModal.addEventListener("click", () => elements.viewerModal.classList.remove("open"));
@@ -752,6 +771,7 @@ def render_html(dataset: DatasetConfig) -> str:
     return (
         HTML_PAGE.replace("__DATASET_NAME__", html.escape(dataset.name))
         .replace("__DATASET_ROOT__", html.escape(str(dataset.root)))
+        .replace('data-tab="processTab"', 'data-tab="processTab" hidden' if os.environ.get("OCR_SEARCH_DATA_ROOT") else 'data-tab="processTab"')
     )
 
 
@@ -845,11 +865,20 @@ def normalize_request_keywords(raw_keywords: str) -> list[str]:
     return search.normalize_keywords([raw_keywords])
 
 
-def build_display_hits(dataset: DatasetConfig, keywords: list[str], ignore_case: bool, context_chars: int, ocr_engine: str | None = None) -> list[DisplayHit]:
+def build_display_hits(dataset: DatasetConfig, keywords: list[str], ignore_case: bool, context_chars: int, ocr_engine: str | None = None, mode: str = "keyword", limit: int = 300, chunking: str = "layout") -> list[DisplayHit]:
     effective_dataset = dataset.with_ocr_engine(ocr_engine)
-    if not effective_dataset.ocr_root.is_dir():
-        return []
-    hits = search.search_dataset(effective_dataset, keywords, ignore_case, True, context_chars)
+    if not effective_dataset.ocr_root.is_dir() or next(effective_dataset.ocr_root.rglob("*.txt"), None) is None:
+        raise ValueError(
+            f"OCRテキストがありません。選択中のデータセット・OCRエンジンを確認し、"
+            f"「PDF/画像からOCR作成」で処理してください。保存先: {effective_dataset.ocr_root}"
+        )
+    if mode == "semantic":
+        from .semantic import semantic_search
+        hits = semantic_search(effective_dataset, ",".join(keywords), limit, chunking=chunking)
+    elif mode == "keyword":
+        hits = search.search_dataset(effective_dataset, keywords, ignore_case, True, context_chars)
+    else:
+        raise ValueError("Unsupported search mode.")
     return [
         DisplayHit(
             source_path=search.display_source_path(effective_dataset.source_root, hit.source_path),
@@ -857,13 +886,15 @@ def build_display_hits(dataset: DatasetConfig, keywords: list[str], ignore_case:
             keywords=hit.matched_keywords,
             excerpt=hit.excerpt,
             ocr_rel=str(hit.txt_path.relative_to(effective_dataset.ocr_root)),
+            score=hit.score,
+            line_ids=hit.line_ids,
         )
         for hit in hits
     ]
 
 
 def serialize_hits(hits: list[DisplayHit]) -> list[dict[str, object]]:
-    sorted_hits = sorted(hits, key=lambda hit: (hit.source_path, hit.page if hit.page is not None else -1, hit.ocr_rel))
+    sorted_hits = hits
     return [
         {
             "id": f"{index:03d}",
@@ -872,6 +903,8 @@ def serialize_hits(hits: list[DisplayHit]) -> list[dict[str, object]]:
             "keywords": list(hit.keywords),
             "excerpt": hit.excerpt,
             "ocr_rel": hit.ocr_rel,
+            "score": hit.score,
+            "line_ids": list(hit.line_ids),
         }
         for index, hit in enumerate(sorted_hits, start=1)
     ]
@@ -940,7 +973,7 @@ def resolve_adjacent_page_ocr_rel(dataset: DatasetConfig, ocr_rel: str, step: in
     return str(siblings[target_index].relative_to(effective_dataset.ocr_root))
 
 
-def extract_page_detail(dataset: DatasetConfig, ocr_rel: str, keywords: list[str], ignore_case: bool, ocr_engine: str | None = None) -> dict[str, object]:
+def extract_page_detail(dataset: DatasetConfig, ocr_rel: str, keywords: list[str], ignore_case: bool, ocr_engine: str | None = None, line_ids: tuple[int, ...] = ()) -> dict[str, object]:
     dataset = dataset.with_ocr_engine(ocr_engine)
     txt_path = resolve_ocr_txt_path(dataset, ocr_rel)
     json_path = txt_path.with_suffix(".json")
@@ -953,7 +986,7 @@ def extract_page_detail(dataset: DatasetConfig, ocr_rel: str, keywords: list[str
         text = str(record.get("text", ""))
         haystack = text.casefold() if ignore_case else text
         matched = [keyword for keyword in keywords if (keyword.casefold() if ignore_case else keyword) in haystack]
-        if not matched:
+        if not matched and record.get("id") not in line_ids:
             continue
         points = record.get("boundingBox") or []
         if not points:
@@ -991,6 +1024,7 @@ def format_hits(dataset: DatasetConfig, hits: list[DisplayHit], fmt: str, ocr_en
             txt_path=Path(hit.ocr_rel),
             matched_keywords=hit.keywords,
             excerpt=hit.excerpt,
+            score=hit.score,
         )
         for hit in hits
     ]
@@ -1025,6 +1059,9 @@ def make_handler(dataset: DatasetConfig):
                 self.respond_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
         def do_POST(self) -> None:
+            if os.environ.get("OCR_SEARCH_DATA_ROOT"):
+                self.respond_json({"error": "外部資料は読み取り専用です。"}, status=HTTPStatus.FORBIDDEN)
+                return
             parsed = urlparse(self.path)
             if parsed.path == "/api/process/start":
                 self.handle_process_start()
@@ -1060,9 +1097,15 @@ def make_handler(dataset: DatasetConfig):
                 if not keywords:
                     self.respond_json({"error": "キーワードを入力してください。"}, status=HTTPStatus.BAD_REQUEST)
                     return
-                hits = build_display_hits(dataset, keywords, ignore_case, context_chars, ocr_engine)
+                mode = params.get("mode", "keyword")
+                # Semantic queries are natural language, including any commas.
+                if mode == "semantic":
+                    keywords = [params.get("keywords", "").strip()]
+                hits = build_display_hits(dataset, keywords, ignore_case, context_chars, ocr_engine, mode, 2147483647, params.get("chunking", "layout"))
                 shown = hits[:max_results]
                 self.respond_json({"keywords": keywords, "ocr_engine": ocr_engine, "total_hits": len(hits), "shown_hits": len(shown), "truncated": len(shown) < len(hits), "hits": serialize_hits(shown)})
+            except ValueError as exc:
+                self.respond_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
             except Exception as exc:
                 self.respond_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
@@ -1129,7 +1172,8 @@ def make_handler(dataset: DatasetConfig):
                 if not ocr_rel:
                     self.respond_json({"error": "ocr_rel is required."}, status=HTTPStatus.BAD_REQUEST)
                     return
-                self.respond_json(extract_page_detail(dataset, ocr_rel, keywords, ignore_case, ocr_engine))
+                line_ids = tuple(int(x) for x in params.get("line_ids", "").split(",") if x)
+                self.respond_json(extract_page_detail(dataset, ocr_rel, keywords, ignore_case, ocr_engine, line_ids))
             except Exception as exc:
                 self.respond_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
@@ -1142,7 +1186,10 @@ def make_handler(dataset: DatasetConfig):
                     return
                 ocr_engine = self.parse_ocr_engine(params)
                 keywords, ignore_case, context_chars, _ = self.parse_search_request(query)
-                hits = build_display_hits(dataset, keywords, ignore_case, context_chars, ocr_engine)
+                mode = params.get("mode", "keyword")
+                if mode == "semantic":
+                    keywords = [params.get("keywords", "").strip()]
+                hits = build_display_hits(dataset, keywords, ignore_case, context_chars, ocr_engine, mode, self.parse_search_request(query)[3], params.get("chunking", "layout"))
                 body = format_hits(dataset, hits, fmt, ocr_engine)
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "application/octet-stream")
@@ -1204,11 +1251,12 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     dataset = load_config(args.config, args.dataset)
-    dataset.source_root.mkdir(parents=True, exist_ok=True)
-    dataset.image_root.mkdir(parents=True, exist_ok=True)
-    dataset.ocr_root.mkdir(parents=True, exist_ok=True)
-    dataset.with_ocr_engine("ndlkotenocr-lite").ocr_root.mkdir(parents=True, exist_ok=True)
-    dataset.with_ocr_engine("ndlocr-lite").ocr_root.mkdir(parents=True, exist_ok=True)
+    if not os.environ.get("OCR_SEARCH_DATA_ROOT"):
+        dataset.source_root.mkdir(parents=True, exist_ok=True)
+        dataset.image_root.mkdir(parents=True, exist_ok=True)
+        dataset.ocr_root.mkdir(parents=True, exist_ok=True)
+        dataset.with_ocr_engine("ndlkotenocr-lite").ocr_root.mkdir(parents=True, exist_ok=True)
+        dataset.with_ocr_engine("ndlocr-lite").ocr_root.mkdir(parents=True, exist_ok=True)
     server = ReusableThreadingHTTPServer((args.host, args.port), make_handler(dataset))
     browser_host = "127.0.0.1" if args.host in {"0.0.0.0", "::"} else args.host
     url = f"http://{browser_host}:{args.port}"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -77,4 +78,11 @@ def load_config(config_path: str | Path = DEFAULT_CONFIG, dataset: str = "defaul
         raise KeyError(f"Dataset '{dataset}' is not defined in {path}. Available: {available}")
     if not isinstance(datasets[dataset], dict):
         raise ValueError(f"Dataset '{dataset}' must be an object.")
-    return DatasetConfig.from_mapping(dataset, datasets[dataset], path.parent)
+    config = DatasetConfig.from_mapping(dataset, datasets[dataset], path.parent)
+    # Optional read-only corpus location. Keep application outputs in the project.
+    override = os.environ.get("OCR_SEARCH_DATA_ROOT")
+    if override:
+        root = Path(override).expanduser().resolve()
+        config = replace(config, root=root, source_root=root / "sources",
+                         image_root=root / "images", ocr_root=root / "ocr")
+    return config

@@ -189,3 +189,72 @@ data/default/ocr/ndlocr-lite/
 - `.venv`はGit管理外です。環境を作り直す場合は`.venv`を削除して、環境構築手順を再実行してください。
 - OCRエンジンはサブモジュール化した`ndlkotenocr-lite`または`ndlocr-lite`を利用します。
 - GUIのハイライトは、OCR結果の`.json`に`boundingBox`が含まれている場合に表示されます。
+
+## 意味検索（ベクトル検索）
+
+キーワード検索に加え、OCR本文を文章の意味で検索できます。検索文と本文に同じ語がなくても、関連するページを類似度順に表示します。OCRエンジンごとに索引を分離します。
+
+### セットアップ
+
+意味検索は任意の追加機能です。CPython 3.11 で動作確認しています。既存の仮想環境が正常に動く場合は、その環境で次を実行してください。
+
+```bash
+python -m pip install -r requirements.txt -r requirements-semantic.txt
+```
+
+仮想環境の Python が存在しない場合は、新しい環境を別名で作成できます。
+
+```bash
+python3.11 -m venv .venv-semantic
+source .venv-semantic/bin/activate
+python -m pip install -r requirements.txt -r requirements-semantic.txt
+```
+
+初回の意味検索または索引作成時に Hugging Face から `intfloat/multilingual-e5-small` の固定リビジョンを取得します。モデルはローカルの Hugging Face キャッシュに保存されます。本文を外部の検索 API に送信する処理はありません。MPS または CUDA が PyTorch から利用可能なら使用し、それ以外では CPU を使用します。
+
+### 利用方法
+
+GUI を起動し、検索方法で「意味検索（ベクトル）」を選び、自然な日本語の文章を入力します。
+
+```bash
+python -m src.gui --dataset default
+```
+
+初回の索引作成を先に実行することもできます。
+
+```bash
+python -m src.semantic --dataset default --ocr-engine ndlkotenocr-lite index
+python -m src.semantic --dataset default --ocr-engine ndlkotenocr-lite search "主人公が逃げ出す場面" --limit 20
+```
+
+サンプルには `--dataset sample` を指定します。索引は `<dataset root>/semantic_index/<OCRエンジン>.sqlite3` に保存します。検索時に OCR ファイルの内容を確認し、追加・変更・削除を反映します。モデルや分割設定の変更時は索引を再構築します。索引には OCR 本文の一部も保存されるため、元資料と同様に管理してください。
+
+各ページを重なりのある短い文章に分割し、正規化した埋め込みのコサイン類似度を計算します。ページ内で最も高い類似度の文章を表示します。スコアは関連性の確率ではありません。意味検索のプレビューにはキーワードの行ハイライトは付きません。CSV/TSV/JSON にはスコアを含めて保存できます。
+
+### 版面・文単位のチャンキング
+
+意味検索の既定は「版面・文単位」です。OCR JSON の行座標と縦書き情報を使い、明瞭な空白帯や大きな読み順の飛びで分けます。句点等を優先して文章をまとめ、目安192トークン、上限256トークンに調整します。短い末尾の文を次のチャンクに重ねる場合があります。ページをまたぎません。
+
+版面の区切りは推定です。記事境界を完全には判定しません。JSONとTXTの本文が一致しない場合はTXTの文単位分割に戻ります。検索結果を開くと、該当チャンクに対応するOCR行を画像上でハイライトします。行全体が対象です。座標や対応する行がない場合は表示できません。
+
+比較用に固定長方式も選択できます。索引は方式ごとに別ファイルです。
+
+```bash
+python -m src.semantic --dataset default --chunking layout index
+python -m src.semantic --dataset default --chunking fixed index
+python -m src.semantic --dataset default --chunking layout search "検索したい内容"
+```
+
+大きな資料では先に CLI で索引を作成できます。進捗を表示し、100変更ページごとに保存します。中断後は同じコマンドで再開できます。
+
+### 外部のOCR資料を検索する
+
+既存の資料を読み取り専用で参照できます。環境変数には `sources`、`images`、`ocr` を含むデータセットのディレクトリを指定します。
+
+```bash
+export OCR_SEARCH_DATA_ROOT="/path/to/data/default"
+python -m src.semantic --dataset default --chunking layout index
+python -m src.gui --dataset default
+```
+
+この設定ではGUIのOCR作成機能を無効にします。索引はプロジェクトの `outputs/semantic_index/` に保存します。保存先を変更する場合は `OCR_SEARCH_INDEX_ROOT` を指定してください。資料ごとに別の保存先を使用してください。解除するには `unset OCR_SEARCH_DATA_ROOT OCR_SEARCH_INDEX_ROOT` を実行します。

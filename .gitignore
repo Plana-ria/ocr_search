@@ -31,3 +31,7 @@ data/sample/sources/**/.DS_Store
 !data/default/ocr/ndlkotenocr-lite/.gitkeep
 !data/default/ocr/ndlocr-lite/
 !data/default/ocr/ndlocr-lite/.gitkeep
+
+# Optional local semantic search
+.venv-semantic/
+semantic_index/
